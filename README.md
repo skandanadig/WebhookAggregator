@@ -41,7 +41,6 @@ WebhookAggregator/
 ├── README.md                                             # System Overview & Architecture Index
 ├── SCRUM_SumedhGirish_PES1UG24CS480_BPS49WebhookAggregator.pdf # Jira Sprint Backlog & Epics
 ├── report.pdf                                            # Performance Datasheet (Root Copy)
-├── SE_sprint_video.mp4                                   # Combined Sprint Demo Video (Root Copy)
 ├── Cargo.toml                                            # Rust Package Configuration
 ├── Cargo.lock                                            # Cargo Dependency Lockfile
 ├── .github/workflows/
@@ -59,7 +58,8 @@ WebhookAggregator/
 │   ├── dead_letter_persistence.rs                        # DLQ Persistence & Crash Recovery Tests
 │   └── concurrency_stress_suite.rs                       # High-Concurrency Stress Tests
 ├── demo/                                                 # Sprint Demo Videos
-│   └── SE_sprint_video.mp4                               # Working Product Demo (Sprint 1 + Sprint 2)
+│   ├── sprint1_demo.mp4                                  # Sprint 1 Demo: Core Webhook Pipeline (3:41)
+│   └── sprint2_demo.mp4                                  # Sprint 2 Demo: Validation & Graceful Shutdown (1:37)
 └── docs/
     ├── 1_Software_Requirements_Specification_SRS.md      # IEEE 830 SRS Document (Markdown)
     ├── 1_Software_Requirements_Specification_SRS.pdf     # IEEE 830 SRS Document (Presentation PDF)
@@ -93,10 +93,39 @@ WebhookAggregator/
 
 | Sprint | Dates | Backlog & Milestones | Scope & Deliverables | Demo Video |
 | :--- | :--- | :--- | :--- | :--- |
-| **Sprint 1** | 19th–23rd Oct 2026 | [Sprint 1 Milestone](https://github.com/skandanadig/WebhookAggregator/milestone/1) | Ingestion Gateway, Ed25519/HMAC-SHA256 Auth, MariaDB FIFO queue buffering, claimer loop, CI/CD pipeline | [demo/SE_sprint_video.mp4](demo/SE_sprint_video.mp4) *(Part 1)* |
-| **Sprint 2** | 26th–30th Oct 2026 | [Sprint 2 Milestone](https://github.com/skandanadig/WebhookAggregator/milestone/2) | Capacity-bounded dispatching, exponential backoff retries, DLQ persistence, stress suite, performance benchmarks | [demo/SE_sprint_video.mp4](demo/SE_sprint_video.mp4) *(Part 2)* |
+| **Sprint 1** | 19th–23rd Oct 2026 | [Sprint 1 Milestone](https://github.com/skandanadig/WebhookAggregator/milestone/1) | Database configuration (`clients`, `routes`, `services`), signed webhook ingestion & concurrent dispatch, exponential backoff retries (up to 5 attempts), CI/CD pipeline | [demo/sprint1_demo.mp4](demo/sprint1_demo.mp4) *(3:41)* |
+| **Sprint 2** | 26th–30th Oct 2026 | [Sprint 2 Milestone](https://github.com/skandanadig/WebhookAggregator/milestone/2) | Request validation & error responses, deduplication, graceful shutdown on `SIGTERM`, stress suite, performance benchmarks | [demo/sprint2_demo.mp4](demo/sprint2_demo.mp4) *(1:37)* |
 
-> **Note on Demo Video:** The product demonstration video [`SE_sprint_video.mp4`](SE_sprint_video.mp4) (also in [`demo/SE_sprint_video.mp4`](demo/SE_sprint_video.mp4)) provides a comprehensive end-to-end walkthrough covering both Sprint 1 (core ingestion, queueing, auth) and Sprint 2 (dispatcher, retry mechanism, dead-letter storage, failure simulation).
+---
+
+## Sprint 1: Core Webhook Pipeline
+
+**Goal:** Accept signed webhooks from clients, route them to downstream services, and deliver them reliably.
+
+**Features delivered**
+- **Scene 1, Configuration:** Clients (`id`, `name`, Ed25519 `public_key`) and routes (`endpoint` -> `service` -> `url`, `status`, `capacity`) are stored in the database (`webhookdb`).
+- **Scene 2, Ingest + dispatch:** Signed webhooks (`POST /webhook/{endpoint}`) are accepted over HTTP and dispatched to the target service by concurrent per-service workers. Each event moves through `PENDING` -> `PROCESSING` -> `SUCCESS` / `FAILED`.
+- **Scene 3, Retries:** Failed deliveries (e.g. `503 Service Unavailable` from the `flaky` service) are retried with exponential backoff (`500 ms`, `1 s`, `2 s`, `4 s`), up to 5 attempts, before being marked `FAILED`.
+
+**Demo:** [Sprint 1 video](demo/sprint1_demo.mp4)
+
+**Known limitations / carried to Sprint 2**
+- Malformed, unauthorized, unknown-client/endpoint, and duplicate requests are not yet validated and rejected cleanly at ingress.
+- No graceful shutdown on termination signals (`SIGTERM`) to stop accepting new requests and drain in-flight deliveries before exit.
+
+---
+
+## Sprint 2: Validation and Shutdown
+
+**Goal:** Harden the service against bad input and make shutdown safe.
+
+**Features delivered**
+- **Scene 4, Rejecting bad requests:** Invalid requests are rejected with the appropriate HTTP status: bad signature (`401`), duplicate event (`200`, ignored), unknown client (`401`) or endpoint (`400`), malformed payload/hex (`400`), missing fields (`422`), and inactive `DOWN` service (`503`). Rejected requests are recorded in the `wagg` process logs (and add nothing to `webhookdb.queries`), while the first copy of a duplicate is kept in `webhookdb.queries` and resends are ignored.
+- **Scene 5, Graceful shutdown:** On `SIGTERM` the service stops accepting new requests, finishes all in-flight deliveries, closes the database connection, and then exits cleanly.
+
+**Demo:** [Sprint 2 video](demo/sprint2_demo.mp4)
+
+---
 
 Backlog items not delivered in this release (recurring schedules, status/health, and DLQ redrive APIs) remain documented as formal deviations with rationale in [docs/5_Deviations_from_Specification.md](docs/5_Deviations_from_Specification.md).
 
@@ -112,8 +141,8 @@ This table maps the repository deliverables directly against the **Software Engi
 | **Part-1: Test Plan** | Standard IEEE 829 format, Sections 3, 4, 5 filled, Section 5.1 security validation, SRS traceability matrix, 28 test cases covering FRs & NFRs. | [Test Plan (MD)](docs/2_Software_Test_Plan_and_Test_Cases.md) & [Test Plan (PDF)](docs/2_Software_Test_Plan_and_Test_Cases.pdf) |
 | **Part-1: SAD Specification** | Standard IEEE 1016 format, 9 component descriptions, EDA/Worker Pool patterns, traceability, security arch, 2 UML sequence diagrams, 5-swimlane activity diagram, REST APIs, backoff error protocols. | [SADD (MD)](docs/3_Software_Architecture_and_Design_Specification_SADD.md) & [SADD (PDF)](docs/3_Software_Architecture_and_Design_Specification_SADD.pdf) |
 | **Part-2: Agile & Backlog** | GitHub Milestones & Issues created using FRs/NFRs, story points assigned, assignees distributed, Sprint 1 & 2 planned. | [Sprint 1](https://github.com/skandanadig/WebhookAggregator/milestone/1) & [Sprint 2](https://github.com/skandanadig/WebhookAggregator/milestone/2), [Jira Export](SCRUM_SumedhGirish_PES1UG24CS480_BPS49WebhookAggregator.pdf) |
-| **Part-2: Sprint 1 Execution** | GitHub Actions CI/PR workflows enabled, code implemented in Rust (`wagg`), PRs raised and reviewed. 1-minute working demo. | [ci.yml](.github/workflows/ci.yml), [pr_automation.yml](.github/workflows/pr_automation.yml), [SE_sprint_video.mp4](SE_sprint_video.mp4) |
-| **Part-2: Sprint 2 Execution** | Development activities frozen, formal deviations document ([docs/5_Deviations_from_Specification.md](docs/5_Deviations_from_Specification.md)), 2-minute working demo. | [Deviations (MD)](docs/5_Deviations_from_Specification.md) & [Deviations (PDF)](docs/5_Deviations_from_Specification.pdf), [SE_sprint_video.mp4](SE_sprint_video.mp4) |
+| **Part-2: Sprint 1 Execution** | GitHub Actions CI/PR workflows enabled, code implemented in Rust (`wagg`), PRs raised and reviewed. 3:41 working demo. | [ci.yml](.github/workflows/ci.yml), [pr_automation.yml](.github/workflows/pr_automation.yml), [demo/sprint1_demo.mp4](demo/sprint1_demo.mp4) |
+| **Part-2: Sprint 2 Execution** | Development activities frozen, formal deviations document ([docs/5_Deviations_from_Specification.md](docs/5_Deviations_from_Specification.md)), 1:37 working demo. | [Deviations (MD)](docs/5_Deviations_from_Specification.md) & [Deviations (PDF)](docs/5_Deviations_from_Specification.pdf), [demo/sprint2_demo.mp4](demo/sprint2_demo.mp4) |
 | **Part-3: Testing & Reports** | Test cases updated for sprint changes, integration tests executed, test and coverage reports generated. | [Unit Test](docs/Unit_Test_Report.md), [Code Coverage](docs/Code_Coverage_Report.md), [Branch Coverage](docs/Branch_Coverage_Report.md), [System Validation](docs/System_Validation_Report.md) |
 | **Part-4: Final Evaluation** | Core use cases fulfilled, deviations documented, clean version control, architecture and performance justified via USL benchmarks. | [Performance Datasheet](docs/4_Performance_Benchmark_Datasheet_Report.pdf), [wagg source](src/) |
 
